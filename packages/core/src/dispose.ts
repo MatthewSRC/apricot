@@ -1,7 +1,7 @@
 import type * as THREE from "three/webgpu";
 
-/** Disposes the geometries, materials and textures of `root` and everything under it. */
-export const disposeObject = (root: THREE.Object3D) => {
+/** Disposes the geometries, materials and textures of `root` and everything under it, but for the textures in `keep`. */
+export const disposeObject = (root: THREE.Object3D, keep?: ReadonlySet<THREE.Texture>) => {
   root.traverse((object) => {
     const mesh = object as THREE.Mesh;
     if (!mesh.isMesh) return;
@@ -11,7 +11,8 @@ export const disposeObject = (root: THREE.Object3D) => {
       if (!material) continue;
       // Textures are material properties (map, normalMap, …).
       for (const value of Object.values(material)) {
-        if ((value as THREE.Texture | null)?.isTexture) (value as THREE.Texture).dispose();
+        const texture = value as THREE.Texture | null;
+        if (texture?.isTexture && !keep?.has(texture)) texture.dispose();
       }
       material.dispose();
     }

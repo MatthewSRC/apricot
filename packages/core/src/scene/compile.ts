@@ -41,21 +41,27 @@ export const exposeForCompile = (roots: readonly THREE.Object3D[], camera: THREE
  * Compiles the shaders of `roots`. A root other than `scene` is compiled
  * with the scene's lights. With occlusion, the scene draws into the
  * occlusion's targets with its outputs, so it compiles for those instead.
+ * `change`: see SceneOcclusion.compileAsync.
  */
-export const compileRoots = (
+export const compileRoots = async (
   renderer: SceneRenderer,
   occlusion: SceneOcclusion | null,
   roots: readonly THREE.Object3D[],
   scene: THREE.Scene,
   camera: THREE.Camera,
-): Promise<void> =>
-  occlusion
-    ? occlusion.compileAsync(roots)
-    : Promise.all(
-        roots.map(
-          (root) =>
-            (root === scene
-              ? renderer.compileAsync?.(scene, camera)
-              : renderer.compileAsync?.(root, camera, scene)) ?? Promise.resolve(),
-        ),
-      ).then(() => {});
+  change?: () => () => void,
+): Promise<void> => {
+  if (occlusion) return occlusion.compileAsync(roots, change);
+  const compile = (root: THREE.Object3D) => {
+    const restore = change?.();
+    try {
+      return root === scene
+        ? renderer.compileAsync?.(scene, camera)
+        : renderer.compileAsync?.(root, camera, scene);
+    } finally {
+      restore?.();
+    }
+  };
+  // One after another: three r187 keeps what it is compiling for in one place, and two at once lose it.
+  for (const root of roots) await compile(root);
+};

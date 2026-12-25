@@ -6,7 +6,7 @@ import { Color, type ColorRepresentation } from "three/webgpu";
 import { SceneContext } from "./context";
 import { DebugHud } from "./DebugHud";
 import { ParentContext } from "./parent";
-import { useSceneGestures } from "./scene/gestures";
+import { type HostView, useSceneGestures } from "./scene/gestures";
 import { useContentIn } from "./scene/loadingOrder";
 import { useStartScene, type ViewSize } from "./scene/start";
 import { type SceneTouches, TouchContext } from "./touches";
@@ -73,6 +73,12 @@ export interface SceneProps extends ViewProps {
    */
   occlusion?: SceneOptions["occlusion"];
   /**
+   * Path traces the view whenever the camera keeps still (bounced light, soft
+   * shadows, denoised), real time while moving. WebGPU only. `true`, or
+   * `{ delay, samples, denoiser, lights, environment, emissive }`.
+   */
+  pathTrace?: SceneOptions["pathTrace"];
+  /**
    * How many <Lamp>s may light the scene at once (default 0: lamps only glow).
    * The slots are created up front, so lamps can come and go without
    * rebuilding shaders. When more lamps are on, the brightest win. Each slot
@@ -88,11 +94,21 @@ export interface SceneProps extends ViewProps {
   /** Caps the device pixel ratio (default 2). */
   maxPixelRatio?: number;
   /**
+   * While the camera moves, draws a little coarser where frames would not come on time, and sharp again when it
+   * rests (default false). Needs `occlusion`. `true`, or `{ min, fps }`.
+   */
+  ease?: SceneOptions["ease"];
+  /** The most frames a second, also on a 120 Hz display (default 60). Infinity: as many as the display shows. */
+  maxFps?: number;
+  /**
    * Shows fps, render and present time (and GPU time where the device reports
    * it), and a Share button for the performance report.
    */
   debug?: boolean;
-  /** Android backing view (the react-native-webgpu `android` prop). */
+  /**
+   * Android backing view (the react-native-webgpu `android` prop). Default: a `SurfaceView`, the fastest, or a
+   * `TextureView` when the scene is `transparent`.
+   */
   android?: AndroidCanvasProps;
   /** Called once the renderer is ready. */
   onCreated?: (scene: ApricotScene) => void;
@@ -133,9 +149,12 @@ export function Scene({
   toneMapping,
   exposure,
   maxPixelRatio,
+  ease,
+  maxFps,
   linger,
   shadows,
   occlusion,
+  pathTrace,
   lamps,
   lighting,
   debug = false,
@@ -151,7 +170,7 @@ export function Scene({
   ...viewProps
 }: SceneProps) {
   const canvasRef = useRef<CanvasRef>(null);
-  const outer = useRef<View>(null);
+  const outer = useRef<HostView>(null);
   const [scene, setScene] = useState<ApricotScene | null>(null);
   // Touch listeners such as <CameraRig orbit>.
   const [touches] = useState<SceneTouches>(() => new Set());
@@ -173,9 +192,12 @@ export function Scene({
     toneMapping,
     exposure,
     maxPixelRatio,
+    ease,
+    maxFps,
     linger,
     shadows,
     occlusion,
+    pathTrace,
     lamps,
     lighting,
     gpuTiming: debug,
@@ -258,8 +280,7 @@ export function Scene({
         // The surrounding view handles all touches. On iOS a native view that handles touches
         // itself receives only the first finger, so pinches would never reach the scene.
         style={OVERLAY}
-        opaque={!transparent}
-        android={android}
+        android={android ?? { backingView: transparent ? "TextureView" : "SurfaceView" }}
       />
       {scene && contentIn ? (
         <SceneContext.Provider value={scene}>

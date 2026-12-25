@@ -20,9 +20,9 @@ const compiled = (file: string) => {
   );
 };
 
-/** What each worklet in `code` takes with it to the UI thread: the names in its closure. */
+/** What each worklet in `code` takes with it to the UI thread: the names in its closure, an object or a list. */
 const closures = (code: string) =>
-  [...code.matchAll(/\.__closure = \{([^}]*)\}/g)].map((m) =>
+  [...code.matchAll(/\.__closure = [{[]([^}\]]*)[}\]]/g)].map((m) =>
     m[1]
       .split(",")
       .map((name) => name.trim())

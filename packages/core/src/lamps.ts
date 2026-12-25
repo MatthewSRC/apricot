@@ -41,6 +41,8 @@ export class LampPool {
     this.lights = Array.from({ length: Math.max(0, Math.floor(count)) }, () => {
       const light = new THREE.PointLight("#ffffff", 0, 3, 2);
       light.name = "Lamp";
+      // Shared by the nearest lamps in real time; a path-traced still lights every lamp itself.
+      light.userData.realtimeOnly = true;
       scene.add(light);
       return light;
     });

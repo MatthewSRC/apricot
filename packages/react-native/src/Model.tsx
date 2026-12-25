@@ -1,7 +1,7 @@
 // Entry point @apricotjs/react-native/model. It is separate from @apricotjs/react-native so
 // that apps that never load a model do not bundle three's GLTFLoader.
 
-import { type ReactNode, type Ref, useEffect, useRef, useState } from "react";
+import { memo, type ReactNode, type Ref, useEffect, useRef, useState } from "react";
 import type * as THREE from "three/webgpu";
 import type { Animatable } from "./animatable";
 import { useScene } from "./context";
@@ -96,8 +96,13 @@ interface Shown {
  * A glTF binary model. Use `.glb` files with quantized meshes and PNG or
  * JPEG textures, since Hermes cannot run Draco, meshopt or KTX2 decoders.
  * `npx apricot-models` from @apricotjs/metro converts models to this format.
+ *
+ * Given the same props it does not render again: keep `materials`, `joints`
+ * and callbacks in constants where a scene of many models renders often.
  */
-export function Model<P extends string = string>({
+export const Model = memo(ModelShown) as typeof ModelShown;
+
+function ModelShown<P extends string = string>({
   src,
   kit,
   materials,

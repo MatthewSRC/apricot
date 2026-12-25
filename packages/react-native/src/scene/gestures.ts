@@ -1,5 +1,5 @@
 import type { ApricotScene } from "@apricotjs/core";
-import { type RefObject, useEffect, useRef } from "react";
+import { type ComponentRef, type RefObject, useEffect, useRef } from "react";
 import { type GestureResponderEvent, Platform, type View, type ViewProps } from "react-native";
 import type { SceneTouches, SceneTouchListener } from "../touches";
 
@@ -9,6 +9,9 @@ const TAP_TIME = 500;
 
 const timeOf = (event: GestureResponderEvent) =>
   typeof event.nativeEvent.timestamp === "number" ? event.nativeEvent.timestamp : performance.now();
+
+/** What a ref on a `<View>` holds. */
+export type HostView = ComponentRef<typeof View>;
 
 /**
  * Handlers for the view that holds a scene. Taps go to `scene.press` (part
@@ -20,7 +23,7 @@ const timeOf = (event: GestureResponderEvent) =>
  * web.
  */
 export function useSceneGestures(
-  outer: RefObject<View | null>,
+  outer: RefObject<HostView | null>,
   touches: SceneTouches,
   scene: RefObject<ApricotScene | null>,
   { onTouchStart, onTouchEnd }: Pick<ViewProps, "onTouchStart" | "onTouchEnd">,
@@ -115,17 +118,52 @@ export function useSceneGestures(
       for (const listener of touches) listener.wheel?.(event.deltaY);
       scene.current?.invalidate();
     };
+    // The mouse over the scene with no button down: listeners show what a press would take.
+    const hover = (event: MouseEvent) => {
+      if (touches.size === 0 || event.buttons !== 0) return;
+      const box = element.getBoundingClientRect();
+      const point = { x: event.clientX - box.left, y: event.clientY - box.top };
+      for (const listener of touches) listener.hover?.(point);
+    };
+    const leave = () => {
+      for (const listener of touches) listener.hover?.(null);
+    };
+    // A drag that starts on the scene and passes over the page's texts selects none of them.
+    let pressed = false;
+    const press = () => {
+      pressed = true;
+    };
+    const lifted = () => {
+      pressed = false;
+    };
+    const select = (event: Event) => {
+      if (pressed && touches.size > 0) event.preventDefault();
+    };
+    const page = element.ownerDocument;
+    element.addEventListener("mousedown", press);
+    page?.addEventListener("mouseup", lifted);
+    page?.addEventListener("selectstart", select);
     element.addEventListener("wheel", wheel, { passive: false });
-    return () => element.removeEventListener("wheel", wheel);
+    element.addEventListener("mousemove", hover);
+    element.addEventListener("mouseleave", leave);
+    return () => {
+      element.removeEventListener("mousedown", press);
+      page?.removeEventListener("mouseup", lifted);
+      page?.removeEventListener("selectstart", select);
+      element.removeEventListener("wheel", wheel);
+      element.removeEventListener("mousemove", hover);
+      element.removeEventListener("mouseleave", leave);
+    };
   }, [touches, outer, scene]);
 
   // On the web a click is a tap, for mouse and touch alike, unless it ended a drag.
-  const handleClick = (event: { nativeEvent: { offsetX: number; offsetY: number } }) => {
+  const handleClick = (event: { nativeEvent: object }) => {
     if (dragged.current >= TAP_SLOP) {
       dragged.current = 0;
       return;
     }
-    scene.current?.press(event.nativeEvent.offsetX, event.nativeEvent.offsetY);
+    const { offsetX, offsetY } = event.nativeEvent as MouseEvent;
+    scene.current?.press(offsetX, offsetY);
   };
   const tapProps =
     Platform.OS === "web"

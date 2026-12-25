@@ -16,6 +16,11 @@ export interface SceneTouchListener {
   release(time: number): number;
   /** Called on the web when the mouse wheel turns. `deltaY` is positive when it turns away from the user. */
   wheel?(deltaY: number): void;
+  /**
+   * Called on the web as the mouse moves over the scene with no button down, with where it is, and with null
+   * when it leaves. For showing what a press would take.
+   */
+  hover?(point: TouchPoint | null): void;
 }
 
 /** The listeners on a scene. `changed` is called when one is added or removed. */
@@ -39,6 +44,7 @@ export function useSceneTouches(listener: SceneTouchListener, active = true) {
       touch: (points, time) => latest.current.touch(points, time),
       release: (time) => latest.current.release(time),
       wheel: (deltaY) => latest.current.wheel?.(deltaY),
+      hover: (point) => latest.current.hover?.(point),
     };
     touches.add(forward);
     touches.changed?.();

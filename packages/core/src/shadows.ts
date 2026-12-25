@@ -2,6 +2,7 @@ import * as THREE from "three/webgpu";
 import { skipBundles } from "./bundle";
 import { lightRect, worldBox } from "./shadows/bounds";
 import { choiceOf, decide, SHADOW_ONLY_LAYER } from "./shadows/choice";
+import { UNSEEN_LAYER } from "./unseen";
 
 export { SHADOW_ONLY_LAYER, type ShadowChoice, setShadow, shadowOf } from "./shadows/choice";
 
@@ -24,6 +25,11 @@ export interface ShadowOptions {
    */
   radius?: number;
 }
+
+/** A frame that takes longer than this is slow, in milliseconds (see SceneShadows.ease). */
+const SLOW_MS = 20;
+/** Shadows follow this often then. */
+const EASED_MS = 100;
 
 // Scratch objects.
 const point = new THREE.Vector3();
@@ -64,10 +70,18 @@ export class SceneShadows {
   private areas = new Map<THREE.DirectionalLight, LightArea>();
   /** How many times the shadow map was redrawn, for diagnostics. */
   redraws = 0;
+  // While something is dragged (see ease): how many ask for it, whether a redraw is owed, and what redraws cost.
+  private easing = 0;
+  private owed = false;
+  private drawnAt = Number.NEGATIVE_INFINITY;
+  private updatedAt = Number.NEGATIVE_INFINITY;
+  private drewLast = false;
+  private frameMs = 0;
 
   constructor(
     private readonly scene: THREE.Scene,
     options: ShadowOptions = {},
+    private readonly now: () => number = () => performance.now(),
   ) {
     this.options = { size: 1024, softness: 2, darkness: 0.85, blur: false, ...options };
     this.type = this.options.blur ? THREE.VSMShadowMap : THREE.PCFShadowMap;
@@ -106,6 +120,22 @@ export class SceneShadows {
     };
   }
 
+  /**
+   * While something is moved by hand: where a frame with a redraw takes longer than SLOW_MS, the shadow map is
+   * redrawn only every EASED_MS, and shadows follow a little behind. Call the returned function when it has
+   * stopped, and draw a frame: a redraw still owed is made then.
+   */
+  ease() {
+    this.easing++;
+    this.frameMs = 0;
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      this.easing--;
+    };
+  }
+
   /** The lights casting shadows now. */
   get casting(): readonly THREE.DirectionalLight[] {
     return this.lights;
@@ -131,6 +161,7 @@ export class SceneShadows {
     for (const light of next) {
       // The light's shadow camera also sees shadow-only meshes.
       light.shadow.camera.layers.enable(SHADOW_ONLY_LAYER);
+      light.shadow.camera.layers.enable(UNSEEN_LAYER);
       // The shadow map is redrawn rarely while casters come and go (see pause), so bundles are drawn
       // into it one by one.
       skipBundles(light.shadow.camera);
@@ -183,6 +214,14 @@ export class SceneShadows {
     // Updates every world matrix once, so the render that follows can skip it.
     this.scene.updateMatrixWorld();
     const casters = this.prepare();
+    const now = this.now();
+    if (this.drewLast) {
+      const took = now - this.updatedAt;
+      // Longer than that, frames had stopped in between.
+      if (took < 250) this.frameMs = this.frameMs ? this.frameMs * 0.6 + took * 0.4 : took;
+    }
+    this.updatedAt = now;
+    this.drewLast = false;
     if (this.lights.length === 0) return false;
     // Nothing casts now or at the last frame. When the last caster leaves, one more redraw clears
     // its shadow.
@@ -209,7 +248,14 @@ export class SceneShadows {
     // A moved caster needs a redraw only if it is in the shadow area now or was before, since moving
     // out clears its shadow.
     for (const mesh of moved) if (this.footprintTouchesArea(mesh)) redraw = true;
-    if (!redraw) return false;
+    if (!redraw && !this.owed) return false;
+    if (this.easing > 0 && this.frameMs > SLOW_MS && now - this.drawnAt < EASED_MS) {
+      this.owed = true;
+      return false;
+    }
+    this.owed = false;
+    this.drawnAt = now;
+    this.drewLast = true;
     for (const light of this.lights) light.shadow.needsUpdate = true;
     this.redraws++;
     return true;

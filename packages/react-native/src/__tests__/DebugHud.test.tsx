@@ -42,7 +42,9 @@ describe("diagnostics sharing", () => {
 
   it("shares the scene's report with device details from the HUD", async () => {
     const { Share } = await import("react-native");
-    const share = vi.spyOn(Share, "share").mockResolvedValue({ action: "sharedAction" });
+    const share = vi
+      .spyOn(Share, "share")
+      .mockResolvedValue({ action: "sharedAction", activityType: undefined });
     const view = await renderScene(null, { debug: true });
     await act(async () => {
       fireEvent.click(view.getByLabelText("Share diagnostics"));

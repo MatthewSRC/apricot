@@ -36,6 +36,8 @@ export function WindowPane({
   const [mesh] = useState(() => {
     const created = new THREE.Mesh(box, new THREE.MeshStandardNodeMaterial({ roughness: 0.3, metalness: 0 }));
     created.name = "WindowPane";
+    // A glowing stand-in for the sky: a path-traced still sees the real sky through the opening.
+    created.userData.realtimeOnly = true;
     // Light passes through the glass, so it casts no shadow.
     setShadow(created, { cast: false, receive: false });
     return created;

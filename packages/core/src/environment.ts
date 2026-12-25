@@ -27,6 +27,13 @@ export interface StudioOptions {
   boxes?: readonly SoftBox[];
   /** Overall brightness (default 1). */
   intensity?: number;
+  /**
+   * Strength of its DIFFUSE light, relative to its reflections (default 1). three asks the environment
+   * for ambient light along normals (roughness 1) as well as for reflections: indoors a sky-like
+   * environment then lights every surface alike, which flattens a room, while its reflections are what
+   * give floors and furniture their sheen. 0 keeps the reflections only.
+   */
+  diffuse?: number;
 }
 
 /**
@@ -47,6 +54,7 @@ export const STUDIO: Required<StudioOptions> = {
     { direction: [-0.1, 0.05, 1], size: [0.55, 0.4], intensity: 0.9, color: "#e9eef7" },
   ],
   intensity: 1,
+  diffuse: 1,
 };
 
 // Soft box slots. The boxes are uniforms, so moving them, rotating the studio
@@ -122,12 +130,15 @@ export class StudioLight {
   readonly gain = uniform(1);
   /** Turns the whole studio around the vertical axis (radians). */
   readonly rotation = uniform(0);
+  /** Strength of the diffuse (roughness 1) lookups relative to reflections (StudioOptions.diffuse). */
+  readonly diffuse = uniform(1);
   readonly boxes: BoxUniforms[];
   private state: StudioState;
   private fade: { from: StudioState; to: StudioState; elapsed: number; duration: number } | null = null;
 
   constructor(options: StudioOptions = {}, slots = Math.max(SLOTS, options.boxes?.length ?? 0)) {
     this.slots = slots;
+    this.diffuse.value = options.diffuse ?? 1;
     this.boxes = Array.from({ length: slots }, () => ({
       forward: uniform(new THREE.Vector3(0, 1, 0)),
       right: uniform(new THREE.Vector3(1, 0, 0)),
@@ -238,7 +249,11 @@ export const studioRadiance = (
       (box.color as unknown as THREE.Node<"vec3">).mul(mask.mul(dimming).mul(box.intensity)),
     );
   }
-  return result.mul(light.intensity).mul(light.gain);
+  // diffuse lookups come at roughness 1: scaled by `diffuse`, sharper reflections keep full strength
+  return result
+    .mul(light.intensity)
+    .mul(light.gain)
+    .mul(mix(float(1), light.diffuse, smoothstep(0.85, 1, roughness)));
 };
 
 /**

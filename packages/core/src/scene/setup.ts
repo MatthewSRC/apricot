@@ -2,6 +2,7 @@ import { drawBundlesFirst, nestBundles, skipBundlesFor } from "../bundle";
 import type { Diagnostics } from "../diagnostics";
 import { applyDynamicLighting } from "../lamps";
 import { watchGpuErrors } from "../renderer";
+import { keepUnclipped } from "../unclipped";
 
 /**
  * Prepares a new renderer before init: the bundle patches, and dynamic
@@ -11,6 +12,7 @@ export const patchRenderer = (renderer: unknown, dynamicLights: number) => {
   nestBundles(renderer);
   skipBundlesFor(renderer);
   drawBundlesFirst(renderer);
+  keepUnclipped(renderer);
   if (dynamicLights) applyDynamicLighting(renderer, dynamicLights);
 };
 

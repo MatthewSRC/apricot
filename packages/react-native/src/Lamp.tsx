@@ -79,6 +79,8 @@ export function Lamp({
     const look = createLampGlowMaterial({ color, strength: 0 });
     const mesh = new THREE.Mesh(sphere, look.material);
     mesh.name = "Lamp:glow";
+    // A real-time halo: a path-traced still would draw it as a solid ball.
+    mesh.userData.realtimeOnly = true;
     // The glow is light, not an object: it has no shadow and cannot be tapped.
     setShadow(mesh, { cast: false, receive: false });
     mesh.raycast = () => {};
