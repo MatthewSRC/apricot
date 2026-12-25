@@ -1,6 +1,6 @@
 {
   "name": "@apricotjs/metro",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Metro config and model tooling for apps using the Apricot 3D engine.",
   "license": "MIT",
   "homepage": "https://matthiasbrandolin.dev/apricot",

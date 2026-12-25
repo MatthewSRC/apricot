@@ -1,6 +1,6 @@
 {
   "name": "@apricotjs/assets",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Ready-made objects for the Apricot 3D engine: fruit, coins, cards, cars, trees and ground.",
   "license": "MIT",
   "homepage": "https://matthiasbrandolin.dev/apricot",

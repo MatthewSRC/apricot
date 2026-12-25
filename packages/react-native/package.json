@@ -1,6 +1,6 @@
 {
   "name": "@apricotjs/react-native",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "React Native components and hooks for the Apricot 3D engine.",
   "license": "MIT",
   "homepage": "https://matthiasbrandolin.dev/apricot",
