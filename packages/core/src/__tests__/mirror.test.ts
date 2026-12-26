@@ -18,7 +18,7 @@ const mirrored = (crop: boolean, place: (eye: THREE.PerspectiveCamera) => void) 
   const node = reflector();
   node.target.updateMatrixWorld();
   const glass = new THREE.Box3(new THREE.Vector3(0.4, 1, -0.01), new THREE.Vector3(1, 1.8, 0));
-  if (crop) cropReflector(node.reflector, glass);
+  if (crop) cropReflector(node, glass);
   const drawn: { camera: THREE.PerspectiveCamera; target: THREE.RenderTarget }[] = [];
   let target: THREE.RenderTarget | null = null;
   const renderer = {

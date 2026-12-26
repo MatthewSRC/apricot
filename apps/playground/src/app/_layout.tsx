@@ -13,6 +13,8 @@ export default function Layout() {
           headerStyle: { backgroundColor: "#0b0f17" },
           headerTintColor: "#f1f5f9",
           contentStyle: { backgroundColor: "#0b0f17" },
+          // On iOS 26 a drag to the right anywhere goes back, also one that turns a scene. The edge still does.
+          fullScreenGestureEnabled: false,
         }}
       >
         <Stack.Screen name="index" options={{ title: "Apricot playground" }} />

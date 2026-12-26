@@ -3,8 +3,14 @@ import { describe, expect, it, vi } from "vitest";
 import { canPathTrace, ScenePathTracer, unshareIndices, whiteGains } from "../pathtrace";
 
 // The tracer itself needs WebGPU compute: a stand-in that completes after three samples.
-const traced: { samples: number; toCanvas: boolean[]; scenes: number } = {
+const traced: {
+  samples: number;
+  toCanvas: boolean[];
+  scenes: number;
+  background: THREE.Scene["background"];
+} = {
   samples: 0,
+  background: null,
   toCanvas: [],
   scenes: 0,
 };
@@ -18,7 +24,8 @@ vi.mock("three-gpu-pathtracer/webgpu", () => ({
     get complete() {
       return traced.samples >= 3;
     }
-    setScene() {
+    setScene(scene: THREE.Scene) {
+      traced.background = scene.background;
       traced.scenes++;
     }
     setDenoiser() {}
@@ -98,6 +105,21 @@ describe("ScenePathTracer", () => {
     expect(tracer.frame(500)).toBe(false);
     expect(tracer.frame(650)).toBe(true);
     expect(traced.scenes).toBe(2);
+  });
+
+  it("gives the tracer a background colour brighter than 1 whole, and leaves the scene its own", async () => {
+    const { scene, tracer } = setUp();
+    const sky = new THREE.Color(0.6, 1.25, 2);
+    scene.background = sky;
+    tracer.frame(0);
+    tracer.frame(150);
+    await vi.waitFor(() => expect(tracer.frame(200)).toBe(true));
+    const { data } = (traced.background as THREE.DataTexture).image;
+    const [r, g, b, a] = Array.from(data as Uint16Array, THREE.DataUtils.fromHalfFloat);
+    expect(r).toBeCloseTo(0.6, 3);
+    expect([g, b, a]).toEqual([1.25, 2, 1]);
+    expect(scene.background).toBe(sky);
+    tracer.dispose();
   });
 
   it("needs three's WebGPU renderer on its WebGPU backend", () => {

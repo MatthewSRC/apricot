@@ -104,6 +104,8 @@ export class ScenePathTracer {
   private presentQuad: THREE.QuadMesh | null = null;
   private presentImage: ReturnType<typeof texture> | null = null;
   private denoiser: { texture?: THREE.Texture | null } | null = null;
+  // A plain background colour for the tracer (see backdropFor).
+  private backdrop: THREE.DataTexture | null = null;
   private readonly meterTarget = new THREE.RenderTarget(64, 36, {
     type: THREE.FloatType,
     depthBuffer: false,
@@ -203,6 +205,7 @@ export class ScenePathTracer {
     this.tracer?.dispose();
     this.tracer = null;
     this.meterTarget.dispose();
+    this.backdrop?.dispose();
     (this.presentQuad?.material as THREE.Material | undefined)?.dispose();
     (this.meterQuad?.material as THREE.Material | undefined)?.dispose();
   }
@@ -345,6 +348,8 @@ export class ScenePathTracer {
       }
     });
     scene.updateMatrixWorld(true);
+    const { background } = scene;
+    if (background instanceof THREE.Color) scene.background = this.backdropFor(background);
     if (this.builtKey !== this.sceneKey) {
       // shortcut: material edits (colours) keep the scene key; a scene that recolours while still
       // keeps the old colours in the traced view until something is added or the camera moves.
@@ -355,8 +360,21 @@ export class ScenePathTracer {
       tracer.updateLights();
       tracer.updateEnvironment();
     }
+    scene.background = background;
     tracer.reset();
     this.tracing = true;
+  }
+
+  /**
+   * A colour as a texture of one pixel. The tracer keeps a plain colour in 8 bits, where anything brighter than 1
+   * wraps round to a dark value, and a background that is to show as written after tone mapping is brighter.
+   */
+  private backdropFor(color: THREE.Color) {
+    this.backdrop ??= new THREE.DataTexture(new Uint16Array(4), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType);
+    const pixel = [color.r, color.g, color.b, 1].map((value) => THREE.DataUtils.toHalfFloat(value));
+    (this.backdrop.image.data as Uint16Array).set(pixel);
+    this.backdrop.needsUpdate = true;
+    return this.backdrop;
   }
 
   private leave() {

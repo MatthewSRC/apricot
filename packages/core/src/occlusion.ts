@@ -2,7 +2,6 @@ import { boxBlur } from "three/addons/tsl/display/boxBlur.js";
 import { ao } from "three/addons/tsl/display/GTAONode.js";
 import { ssgi } from "three/addons/tsl/display/SSGINode.js";
 import { ssr } from "three/addons/tsl/display/SSRNode.js";
-import { traa } from "three/addons/tsl/display/TRAANode.js";
 import {
   colorToDirection,
   diffuseColor,
@@ -25,6 +24,7 @@ import {
 import * as THREE from "three/webgpu";
 import { hasMirror } from "./mirror";
 import { whiteGains } from "./pathtrace";
+import { temporalSmoothing } from "./temporal";
 
 export interface OcclusionOptions {
   /** How far a surface darkens what is near it, in metres (default 0.3). */
@@ -127,6 +127,7 @@ export class SceneOcclusion {
   // Undefined when nothing is compiling.
   private compiling: THREE.RenderTarget | null | undefined;
   private reflections: { dispose(): void } | null = null;
+  private smoothing: ReturnType<typeof temporalSmoothing> | null = null;
   // GI mode's camera-like metering (see measure)
   private meter: {
     quad: THREE.QuadMesh;
@@ -211,8 +212,11 @@ export class SceneOcclusion {
       const lit = reflected ? vec4(bounced.rgb.add(reflected.rgb), bounced.a) : bounced;
       this.meter = g.autoExposure === false ? null : this.makeMeter(lit, g);
       const graded = this.meter ? vec4(lit.rgb.mul(meterGain(this.meter)), lit.a) : lit;
-      const final =
-        g.temporal !== false ? traa(graded, depth, scenePass.getTextureNode("velocity"), camera) : graded;
+      this.smoothing =
+        g.temporal === false
+          ? null
+          : temporalSmoothing(graded, depth, scenePass.getTextureNode("velocity"), camera);
+      const final = this.smoothing?.node ?? graded;
       this.pipeline = new THREE.RenderPipeline(renderer, final as unknown as THREE.Node<"vec4">);
       this.prePass = null;
       this.scenePass = scenePass;
@@ -259,6 +263,7 @@ export class SceneOcclusion {
   set scale(scale: number) {
     this.scenePass.setResolutionScale(scale);
     this.prePass?.setResolutionScale(scale);
+    this.smoothing?.scaleTo(scale);
   }
 
   /**
@@ -510,6 +515,7 @@ export class SceneOcclusion {
     this.pipeline.dispose();
     this.occlusion.dispose();
     this.reflections?.dispose();
+    this.smoothing?.node.dispose();
     this.prePass?.dispose();
     this.scenePass.dispose();
     this.mirrored.renderTarget.dispose();

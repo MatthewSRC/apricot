@@ -71,11 +71,12 @@ type Reflecting = {
  * however small the glass is in it: the scene once more, at full size. With this it draws the part the glass (a box
  * around it, in the scene) covers: the pixels of that part only, and the objects in it only. The reflection itself
  * is the same. `mesh`, the mirror itself: with it, the shaders of what the mirror shows are compiled ahead with the
- * scene's own (see ApricotScene.requestWarmUp), so that the first sight of it does not hold a frame up.
+ * scene's own (see ApricotScene.requestWarmUp), so that the first sight of it does not hold a frame up. `reflector` is
+ * what three's `reflector()` returns, or that node's own `reflector`.
  */
 export const cropReflector = (reflector: unknown, glass: THREE.Box3, mesh?: THREE.Object3D) => {
   if (mesh) mesh.userData[MIRROR] = true;
-  const base = reflector as Reflecting;
+  const base = ((reflector as { reflector?: unknown }).reflector ?? reflector) as Reflecting;
   const update = base.updateBefore.bind(base);
   const resize = base._updateResolution.bind(base);
   const whole = new THREE.Matrix4();
