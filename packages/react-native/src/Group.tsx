@@ -1,5 +1,5 @@
 import { compileWhileHidden, leaveOutOfFootprint } from "@apricotjs/core";
-import { type ReactNode, type Ref, useImperativeHandle, useLayoutEffect, useState } from "react";
+import { memo, type ReactNode, type Ref, useImperativeHandle, useLayoutEffect, useState } from "react";
 import * as THREE from "three/webgpu";
 import { useScene } from "./context";
 import { ParentContext, type SceneObject, useAttach } from "./parent";
@@ -58,10 +58,13 @@ export interface PrimitiveProps extends TransformProps {
   children?: ReactNode;
 }
 
-/** Adds an existing three.js object to the scene. Its children nest under it. */
-export function Primitive({ object, ref, children, ...transform }: PrimitiveProps) {
+/**
+ * Adds an existing three.js object to the scene. Its children nest under it. Given the same props it does not
+ * render again: a scene of many objects costs nothing when something around it changes.
+ */
+export const Primitive = memo(function Primitive({ object, ref, children, ...transform }: PrimitiveProps) {
   useImperativeHandle(ref, () => object, [object]);
   useAttach(object);
   useTransform(object, transform);
   return <ParentContext.Provider value={object}>{children}</ParentContext.Provider>;
-}
+});

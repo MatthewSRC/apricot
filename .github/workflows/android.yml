@@ -1,0 +1,49 @@
+# Slow, so only when something native may have changed, or by hand from the Actions tab.
+name: Android build
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - apps/playground/app.config.js
+      - apps/playground/package.json
+      - packages/react-native/plugin/**
+      - pnpm-lock.yaml
+      - .github/workflows/android.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  EXPO_NO_TELEMETRY: 1
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: pnpm install --frozen-lockfile
+      - run: npx expo prebuild --platform android --no-install
+        working-directory: apps/playground
+      # One processor type is enough to know that it builds and to try it on a phone.
+      - run: ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon
+        working-directory: apps/playground/android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apricot-playground-android
+          path: apps/playground/android/app/build/outputs/apk/release/*.apk
+          retention-days: 7

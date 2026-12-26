@@ -19,6 +19,8 @@ const MANY_ROOTS = 8;
 const HOLD_AT_MOST = 12000;
 // Longest time frames wait for the warm-up of changed objects after the first frame (ms).
 const CHANGES_AT_MOST = 300;
+// Longest time the last picture stays while the scene settles into another one (ms). See settle().
+const SETTLE_AT_MOST = 6000;
 // Compile slices (ms): long while nothing moves on screen, short otherwise.
 const LONG_SLICE = 50;
 const SHORT_SLICE = 8;
@@ -76,6 +78,8 @@ export class SceneWarmUp implements lane.LaneMember {
   // True until the first frame with content.
   private holding = true;
   private holdStarted = -1;
+  // When settle() was called, or -1.
+  private settlingSince = -1;
   private readonly readyListeners = new Set<() => void>();
   private compiledWaiters: CompiledWaiter[] = [];
 
@@ -88,6 +92,11 @@ export class SceneWarmUp implements lane.LaneMember {
   /** True once the scene draws its content. */
   get ready() {
     return !this.holding;
+  }
+
+  /** Whether the last picture stays while shaders compile (see settle). */
+  get settling() {
+    return this.settlingSince >= 0;
   }
 
   /** Whether a warm-up is running. */
@@ -120,6 +129,7 @@ export class SceneWarmUp implements lane.LaneMember {
   /** Stops when the scene detaches: resolves the compiled() waiters and leaves the lane. */
   stop() {
     this.settleCompiled();
+    this.settlingSince = -1;
     lane.leaveLane(this);
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
@@ -177,7 +187,9 @@ export class SceneWarmUp implements lane.LaneMember {
     // Long slices only while frames wait for this warm-up and no other scene shows.
     // Asked at each pause, since another scene may start showing meanwhile.
     const slice = () =>
-      (this.holding || this.warmingChanges) && !lane.othersShowing(this) ? LONG_SLICE : SHORT_SLICE;
+      (this.holding || this.warmingChanges || this.settling) && !lane.othersShowing(this)
+        ? LONG_SLICE
+        : SHORT_SLICE;
     diagnostics.note("warm-up started", {
       ...(whole
         ? { whole }
@@ -236,6 +248,41 @@ export class SceneWarmUp implements lane.LaneMember {
     return this.warming;
   }
 
+  /** See ApricotScene.compileAhead. */
+  async ahead(root: THREE.Object3D, change: () => () => void) {
+    // Not inside a frame: three begins to compile at once, and the frame would be drawn halfway into that.
+    await Promise.resolve();
+    // One at a time: a warm-up points the renderer at its target.
+    while (this.warming) await this.warming;
+    const { diagnostics, scene, camera } = this.host;
+    const renderer = this.host.renderer();
+    if (!this.host.enabled() || !renderer?.compileAsync || !inScene(root, scene)) return;
+    const started = diagnostics.time();
+    this.host.aim();
+    this.host.shadows?.prepare();
+    // Everything is exposed only while objects are collected: frames go on being drawn meanwhile.
+    const expose = () => {
+      const { restore } = exposeForCompile([root], camera);
+      const back = change();
+      return () => {
+        back();
+        restore();
+      };
+    };
+    const compile = () => compileRoots(renderer, this.host.occlusion(), [root], scene, camera, expose);
+    this.warming = (quickYieldsApply() ? withQuickYields(compile, () => SHORT_SLICE) : compile())
+      .then(() => diagnostics.note("compiled ahead", { ms: Math.round(diagnostics.time() - started) }))
+      .catch((e: unknown) => diagnostics.note("compiling ahead failed", { error: String(e) }))
+      .finally(() => {
+        this.warming = null;
+        if (this.again) {
+          this.again = false;
+          this.schedule();
+        }
+      });
+    await this.warming;
+  }
+
   /** See ApricotScene.requestWarmUp. */
   request(object?: THREE.Object3D, { added = false }: { added?: boolean } = {}) {
     if (!this.host.enabled() || !this.host.renderer()?.compileAsync) return;
@@ -249,6 +296,28 @@ export class SceneWarmUp implements lane.LaneMember {
     }
     if (this.warming) this.again = true;
     else this.schedule();
+  }
+
+  /** See ApricotScene.settle. */
+  settle() {
+    // Before the first frame, frames wait anyway.
+    if (this.holding || !this.host.enabled() || !this.host.renderer()?.compileAsync) return;
+    if (!this.settling) this.settlingSince = this.host.diagnostics.time();
+    this.whole = true;
+    if (this.warming) this.again = true;
+    else this.schedule();
+    this.host.invalidate();
+  }
+
+  /** Whether to skip drawing while the scene settles. Ends it once nothing is left to compile, or the time is up. */
+  holdForSettling() {
+    if (!this.settling) return false;
+    const { diagnostics } = this.host;
+    const ms = Math.round(diagnostics.time() - this.settlingSince);
+    if ((this.pending || this.warming || this.again) && ms < SETTLE_AT_MOST) return true;
+    this.settlingSince = -1;
+    diagnostics.note("settled", { ms });
+    return false;
   }
 
   /** See ApricotScene.compiled. */

@@ -2,11 +2,13 @@ import * as THREE from "three/webgpu";
 import type { StillGroup } from "./bundle";
 import type { Pixels } from "./capture";
 import { adapterInfo, Diagnostics, rendererCounters, sceneContents } from "./diagnostics";
+import { FrameEase } from "./ease";
 import { applyEnvironment } from "./environment";
 import { LampPool } from "./lamps";
 import { applyLook } from "./look";
 import { type FrameCallback, FrameLoop } from "./loop";
 import { canOcclude, SceneOcclusion } from "./occlusion";
+import { canPathTrace, ScenePathTracer } from "./pathtrace";
 import { PressRouter } from "./press";
 import { DEFAULT_MAX_PIXEL_RATIO, drawingBufferSize, resolvePixelRatio } from "./quality";
 import { SceneRegistry } from "./registry";
@@ -39,6 +41,7 @@ import { DrawnWaiters, FrameCaptures } from "./scene/waiters";
 import { SceneWarmUp } from "./scene/warm-up";
 import { SceneShadows } from "./shadows";
 import { FrameStats } from "./stats";
+import { copiesSeeAll } from "./unseen";
 
 export { compileWhileHidden } from "./scene/objects";
 export type {
@@ -57,6 +60,8 @@ const present = (context: CanvasContext) => {
 
 // Delay before a detached scene's renderer is freed (ms), so it happens after the screen's exit transition.
 const FREE_AFTER = 1000;
+// The camera rests once it has stood still for this long (ms); a hand on it stops for a frame or two.
+const RESTING_MS = 150;
 
 /**
  * A 3D scene with its camera, renderer and frame loop. Scenes are created
@@ -65,7 +70,7 @@ const FREE_AFTER = 1000;
  */
 export class ApricotScene {
   readonly scene = new THREE.Scene();
-  readonly camera = new THREE.PerspectiveCamera(50, 1, 0.1, 200);
+  readonly camera = copiesSeeAll(new THREE.PerspectiveCamera(50, 1, 0.1, 200));
   readonly stats = new FrameStats();
   /** Performance recorder. See report(). */
   readonly diagnostics = new Diagnostics();
@@ -89,6 +94,7 @@ export class ApricotScene {
   private readonly options: SceneOptions;
   private renderer: SceneRenderer | null = null;
   private occlusion: SceneOcclusion | null = null;
+  private pathTracer: ScenePathTracer | null = null;
   private context: CanvasContext | null = null;
   // Gives back a shared renderer; null when the scene has its own.
   private releaseRenderer: (() => void) | null = null;
@@ -106,6 +112,11 @@ export class ApricotScene {
   // Incremented by detach(), so an attach() still starting knows to give up.
   private generation = 0;
   private lastFrameAt = -1;
+  // How finely to draw while the camera moves (see the `ease` option), where it was at the last frame, and when it
+  // last moved.
+  private readonly ease: FrameEase | null;
+  private readonly easedView = new THREE.Matrix4();
+  private movedAt = Number.NEGATIVE_INFINITY;
   private timingGpu = false;
   // Scratch array for the scene's lights (see recheckBundles).
   private readonly lights: THREE.Light[] = [];
@@ -116,6 +127,10 @@ export class ApricotScene {
     this.shadows = shadows ? new SceneShadows(this.scene, shadows === true ? {} : shadows) : null;
     this.lamps = new LampPool(this.scene, options.lamps ?? 0, options.lighting === "dynamic");
     this.aim = new SharedRendererAim(options);
+    const { ease, maxFps = 60 } = options;
+    const eased = ease === true ? {} : ease;
+    // Frames held back by `maxFps` are not slow ones.
+    this.ease = eased ? new FrameEase({ ...eased, fps: Math.min(eased.fps ?? 60, maxFps) }) : null;
     this.drawnWaiters = new DrawnWaiters(() => this.diagnostics.time());
     this.warmUps = new SceneWarmUp({
       scene: this.scene,
@@ -137,8 +152,15 @@ export class ApricotScene {
       mode: options.frameloop,
       scheduler: options.scheduler,
       render: () => this.render(),
-      onIdle: () => this.stats.markIdle(),
+      onIdle: () => {
+        this.stats.markIdle();
+        // Time asleep is not a slow frame.
+        this.lastFrameAt = -1;
+        this.rest();
+      },
       linger: options.linger ?? 0.25,
+      maxFps,
+      still: () => this.warmUps.settling,
     });
     // Added first, so it runs before other frame callbacks and they draw with this scene's
     // canvas and settings on a shared renderer (a blur, an environment).
@@ -281,6 +303,16 @@ export class ApricotScene {
         this.scene,
         this.camera,
         occlusion === true ? {} : occlusion,
+        () => this.invalidate(),
+      );
+    const pathTrace = this.options.pathTrace;
+    if (pathTrace && canPathTrace(renderer))
+      this.pathTracer = new ScenePathTracer(
+        renderer,
+        this.scene,
+        this.camera,
+        pathTrace === true ? {} : pathTrace,
+        () => this.invalidate(),
       );
     reportGpuErrors(renderer, this.diagnostics);
     if (!textureCompare) this.diagnostics.note("no comparison samplers", { shadows: "read without them" });
@@ -351,6 +383,8 @@ export class ApricotScene {
     this.loop.stop();
     const { renderer, occlusion, releaseRenderer } = this;
     const target = this.aim.target;
+    this.pathTracer?.dispose();
+    this.pathTracer = null;
     this.occlusion = null;
     this.renderer = null;
     this.context = null;
@@ -454,6 +488,31 @@ export class ApricotScene {
   }
 
   /**
+   * Compiles the shaders `object` will need once it is drawn another way, in the background while frames go on as
+   * they are. `change` makes it so, and returns what puts it back; no frame is drawn in between. Resolves when the
+   * change can be made without a stall (or at once when nothing can be compiled ahead). For a clipping group about
+   * to be switched off or on, for one.
+   */
+  compileAhead(object: THREE.Object3D, change: () => () => void): Promise<void> {
+    return this.warmUps.ahead(object, change);
+  }
+
+  /**
+   * Call it where the scene is about to look another way altogether: other lights, other materials, much shown that
+   * was not. The last picture stays while all of it compiles in the background, instead of a frame that compiles it
+   * and stalls; meanwhile time stands still for frame callbacks (`delta` is 0), so that a flight begun with it is
+   * seen whole. Make the changes at once or in the next few frames.
+   */
+  settle() {
+    this.warmUps.settle();
+  }
+
+  /** Whether the last picture stays for now (see settle). What is changed in the meantime compiles with the rest. */
+  get settling() {
+    return this.warmUps.settling;
+  }
+
+  /**
    * Leaves `object` and its children out of frames until the returned
    * function is called. Use it to prepare the next thing to show, with its
    * shaders compiled under the scene's lights, while the current one stays
@@ -548,18 +607,55 @@ export class ApricotScene {
     }
   }
 
+  // The loop goes to sleep: what meters the picture reads the one that stays.
+  private rest() {
+    if (!this.renderer || !this.occlusion || this.paused) return;
+    this.aim.begin(this.renderer);
+    try {
+      // The picture that stays is a sharp one.
+      if (this.occlusion.scale !== 1) {
+        this.movedAt = Number.NEGATIVE_INFINITY;
+        this.drawFrame();
+        this.lastFrameAt = -1;
+      }
+      this.occlusion.rest();
+    } finally {
+      this.aim.end(this.renderer);
+    }
+  }
+
+  // Sets how finely this frame is drawn: by how fast the last ones came while the camera moves, sharp while it rests.
+  private easeFrame(now: number) {
+    const { ease, occlusion, camera } = this;
+    if (!ease || !occlusion) return;
+    if (!this.easedView.equals(camera.matrixWorld)) {
+      this.easedView.copy(camera.matrixWorld);
+      this.movedAt = now;
+      // The time of a frame that was drawn sharp says nothing about the others.
+      if (occlusion.scale === ease.scale && this.lastFrameAt >= 0 && ease.frame(now - this.lastFrameAt, now))
+        this.diagnostics.note("eased", { scale: ease.scale });
+    }
+    occlusion.scale = now - this.movedAt < RESTING_MS ? ease.scale : 1;
+  }
+
   private drawFrame() {
     if (!this.renderer || !this.context) return;
     // A paused scene getting ready (see runLoop) runs frame callbacks but draws nothing.
     if (this.paused) return;
     // The last frame stays on screen; the warm-up requests a frame when it is done.
     if (this.warmUps.holdForChanges()) return;
+    if (this.warmUps.holdForSettling()) {
+      // Time that stood still is not a slow frame.
+      this.lastFrameAt = -1;
+      return;
+    }
     if (this.warmUps.holdForWarmUp()) {
       this.drawBackgroundOnly(this.renderer, this.context);
       return;
     }
     const before = rendererCounters(this.renderer);
     const start = performance.now();
+    this.easeFrame(start);
     // New objects still compiling are left out of this frame, bundles and shadow maps included.
     const showExcluded = this.exclusions.hideForFrame(this.diagnostics.time());
     const complete = showExcluded === null || this.exclusions.newCount === 0;
@@ -575,7 +671,9 @@ export class ApricotScene {
       if (this.shadows) this.scene.matrixWorldAutoUpdate = false;
       const restoreColors = this.colors.swap(this.scene, this.renderer);
       try {
-        if (this.occlusion) this.occlusion.render();
+        if (this.pathTracer?.frame(performance.now())) {
+          // the tracer drew this still frame into the canvas
+        } else if (this.occlusion) this.occlusion.render();
         else this.renderer.render(this.scene, this.camera);
       } finally {
         restoreColors();

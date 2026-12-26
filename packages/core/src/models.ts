@@ -6,6 +6,7 @@ import { clone as cloneSkinned } from "three/addons/utils/SkeletonUtils.js";
 import * as THREE from "three/webgpu";
 import { SharedCache } from "./cache";
 import { disposeObject } from "./dispose";
+import { contentKey, decodeOnce, noteContent, TexturePool } from "./texture-pool";
 import { decodeImage } from "./textures";
 
 export interface LoadedModel {
@@ -61,9 +62,10 @@ export class ImageBytesPlugin {
     else if (imageDef.uri?.startsWith("data:")) bytes = Promise.resolve(dataUriBytes(imageDef.uri));
     else return null;
     return bytes.then(async (data) => {
-      const texture = new THREE.Texture(
-        (await decodeImage(data, imageDef.mimeType)) as unknown as HTMLImageElement,
-      );
+      const content = contentKey(data);
+      const image = await decodeOnce(content, () => decodeImage(data, imageDef.mimeType));
+      const texture = new THREE.Texture(image as unknown as HTMLImageElement);
+      noteContent(texture, content);
       // glTF UVs start at the top of the image.
       texture.flipY = false;
       texture.name = textureDef.name ?? imageDef.name ?? "";
@@ -123,10 +125,21 @@ export const instance = (model: LoadedModel): THREE.Group =>
 
 /**
  * Loads each model once and shares it. acquire() and release() count users;
- * the last release disposes the model's GPU resources.
+ * the last release disposes the model's GPU resources. Models that embed the
+ * same image share one texture (see TexturePool), so changing a texture of a
+ * loaded model in place, its `repeat` for example, changes it for them all:
+ * clone it first.
  */
 export class ModelCache extends SharedCache<LoadedModel> {
   constructor(load: (key: string) => Promise<LoadedModel>) {
-    super(load, (model) => disposeObject(model.scene));
+    const pool = new TexturePool();
+    super(
+      async (key) => {
+        const model = await load(key);
+        pool.share(model.scene);
+        return model;
+      },
+      (model) => disposeObject(model.scene, pool.release(model.scene)),
+    );
   }
 }

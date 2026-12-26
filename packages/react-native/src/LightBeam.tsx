@@ -75,6 +75,8 @@ export function LightBeam({
   const [mesh] = useState(() => {
     const created = new THREE.Mesh(geometry);
     created.name = "LightBeam";
+    // Fakes the light a path-traced still computes: hidden while tracing.
+    created.userData.realtimeOnly = true;
     created.matrixAutoUpdate = false;
     // The beam is light, not an object: it has no shadow and cannot be tapped.
     setShadow(created, { cast: false, receive: false });

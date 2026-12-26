@@ -44,7 +44,17 @@ export interface FrameLoopOptions {
    * animation instead of waking the loop for every value.
    */
   linger?: number;
+  /**
+   * The most frames a second (default: as many as the display shows). The display's other refreshes are skipped:
+   * every second one of a 120 Hz display at 60.
+   */
+  maxFps?: number;
+  /** While it returns true, time stands still for the callbacks: `delta` is 0. For frames that are not drawn. */
+  still?: () => boolean;
 }
+
+/** A refresh this much early is on time (ms): a 60 Hz display's come a little unevenly, and some run at 61. */
+const EARLY_MS = 2;
 
 /** Runs the frame callbacks and then renders, once per scheduled frame. */
 export class FrameLoop {
@@ -53,6 +63,10 @@ export class FrameLoop {
   private readonly renderFrame: (state: FrameState) => void;
   private readonly onIdle?: () => void;
   private readonly linger: number;
+  private readonly spacing: number;
+  private readonly still?: () => boolean;
+  // When the next frame may be drawn, on the scheduler's clock (ms).
+  private due = Number.NEGATIVE_INFINITY;
   private lastActive = -1;
   private mode: FrameLoopMode;
   private handle: number | null = null;
@@ -68,6 +82,8 @@ export class FrameLoop {
     this.renderFrame = options.render;
     this.onIdle = options.onIdle;
     this.linger = options.linger ?? 0;
+    this.still = options.still;
+    this.spacing = options.maxFps ? 1000 / options.maxFps : 0;
   }
 
   get isRunning() {
@@ -131,15 +147,34 @@ export class FrameLoop {
     }
   }
 
+  private tooSoon(now: number) {
+    if (this.spacing === 0) return false;
+    const early = this.due - now;
+    // A due time far ahead is one of another clock.
+    if (early > EARLY_MS && early <= this.spacing) return true;
+    // A frame a little late leaves the ones after it where they were due, so that they are as many as asked on a
+    // display whose refreshes do not divide evenly. An early one does not add up with the next.
+    const late = early <= 0 && -early < this.spacing;
+    this.due = (late ? this.due : now) + this.spacing;
+    return false;
+  }
+
   private readonly tick = (timestampMs: number) => {
     this.handle = null;
     if (!this.running) return;
+    if (this.tooSoon(timestampMs)) {
+      this.handle = this.scheduler.request(this.tick);
+      return;
+    }
     const requested = this.invalidated;
     this.invalidated = false;
 
     const now = timestampMs / 1000;
     if (this.startTime < 0) this.startTime = now;
-    const delta = this.lastTime < 0 ? 0 : Math.min(now - this.lastTime, 0.1);
+    const passed = this.lastTime < 0 ? 0 : now - this.lastTime;
+    const still = this.still?.() === true;
+    if (still) this.startTime += passed;
+    const delta = still ? 0 : Math.min(passed, 0.1);
     this.lastTime = now;
     const state: FrameState = { time: now - this.startTime, delta, frame: this.frame++ };
 

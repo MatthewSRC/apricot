@@ -1,8 +1,10 @@
 import * as THREE from "three/webgpu";
+import type { EaseOptions } from "../ease";
 import type { Environment } from "../environment";
 import { LOOKS, type Look } from "../look";
 import type { FrameLoopMode, FrameScheduler } from "../loop";
 import type { OcclusionOptions } from "../occlusion";
+import type { PathTraceOptions } from "../pathtrace";
 import type { CreateRendererOptions } from "../renderer";
 import type { ShadowOptions } from "../shadows";
 
@@ -82,6 +84,17 @@ export interface SceneOptions {
   environment?: Environment;
   /** Upper limit on the device pixel ratio used for the drawing buffer (default 2). */
   maxPixelRatio?: number;
+  /**
+   * While the camera moves, draws the picture a little coarser where frames would not come on time (60 a second),
+   * and sharp again when it rests (default false). For a scene that must run smoothly on any device, such as a
+   * walk. Needs `occlusion`, which draws through a picture of its own. See EaseOptions.
+   */
+  ease?: boolean | EaseOptions;
+  /**
+   * The most frames a second (default 60), also on a display that shows more, such as a phone's at 120 Hz: twice the
+   * frames are twice the work, heat and battery. Infinity draws as many as the display shows.
+   */
+  maxFps?: number;
   /** In "demand" mode, seconds to keep drawing after the last change (default 0.25). */
   linger?: number;
   /**
@@ -104,6 +117,14 @@ export interface SceneOptions {
    * frame.
    */
   occlusion?: boolean | OcclusionOptions;
+  /**
+   * Path traces the view whenever the camera and scene keep still: the
+   * real-time render while moving, then three-gpu-pathtracer accumulates
+   * bounced light, soft shadows and colour bleeding into the canvas and a
+   * denoiser cleans it, like an offline renderer. WebGPU only (ignored on
+   * WebGL). `true` uses the defaults; see PathTraceOptions.
+   */
+  pathTrace?: boolean | PathTraceOptions;
   /**
    * How many lamps (<Lamp>) can light the scene at once (default 0, so lamps
    * only glow). The lights are created up front and stay dark until a lamp

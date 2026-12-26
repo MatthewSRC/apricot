@@ -215,3 +215,97 @@ describe("FrameLoop modes and state", () => {
     }
   });
 });
+
+describe("FrameLoop maxFps", () => {
+  // Frames drawn in `seconds` on a display of `hz`, whose refreshes come up to `jitter` ms off.
+  const drawn = (hz: number, maxFps?: number, jitter = 0, seconds = 10) => {
+    const s = manualScheduler();
+    const deltas: number[] = [];
+    const loop = new FrameLoop({
+      mode: "always",
+      scheduler: s.scheduler,
+      maxFps,
+      render: ({ delta }) => deltas.push(delta),
+    });
+    loop.start();
+    let at = 0;
+    for (let i = 1; i <= hz * seconds; i++) {
+      const next = (i * 1000) / hz + jitter * Math.sin(i * 12.9898);
+      s.step(next - at);
+      at = next;
+    }
+    loop.stop();
+    return { fps: deltas.length / seconds, deltas: deltas.slice(1) };
+  };
+
+  it("draws every refresh without a limit, or with one the display does not reach", () => {
+    expect(drawn(120).fps).toBe(120);
+    expect(drawn(120, Number.POSITIVE_INFINITY).fps).toBe(120);
+    expect(drawn(50, 60).fps).toBe(50);
+  });
+
+  it("skips no refresh of a 60 Hz display, uneven or a little fast", () => {
+    expect(drawn(60, 60).fps).toBe(60);
+    expect(drawn(60, 60, 0.9).fps).toBe(60);
+    expect(drawn(61, 60).fps).toBe(61);
+  });
+
+  it("draws every second refresh at 120 Hz, evenly, and every fourth at 240", () => {
+    for (const hz of [120, 240]) {
+      const { fps, deltas } = drawn(hz, 60);
+      expect(fps).toBeCloseTo(60, 0);
+      for (const delta of deltas) expect(delta).toBeCloseTo(1 / 60, 3);
+    }
+  });
+
+  it("stays near 60 where the refreshes do not divide evenly", () => {
+    for (const hz of [75, 90, 144, 165]) {
+      const { fps } = drawn(hz, 60);
+      expect(fps).toBeGreaterThan(56);
+      expect(fps).toBeLessThan(65);
+    }
+  });
+
+  it("keeps a change made at a skipped refresh for the next frame", () => {
+    const s = manualScheduler();
+    let renders = 0;
+    const loop = new FrameLoop({ scheduler: s.scheduler, maxFps: 60, render: () => renders++ });
+    loop.start();
+    s.step(8);
+    expect(renders).toBe(1);
+    loop.invalidate();
+    s.step(8);
+    expect(renders).toBe(1);
+    expect(loop.isAwake).toBe(true);
+    s.step(8);
+    expect(renders).toBe(2);
+    expect(loop.isAwake).toBe(false);
+  });
+});
+
+it("stands still for the callbacks while told to, and goes on from there", () => {
+  const s = manualScheduler();
+  let still = false;
+  const states: [number, number][] = [];
+  const loop = new FrameLoop({
+    mode: "always",
+    scheduler: s.scheduler,
+    still: () => still,
+    render: ({ time, delta }) => states.push([Math.round(time * 1000), Math.round(delta * 1000)]),
+  });
+  loop.start();
+  s.step(16);
+  s.step(16);
+  still = true;
+  s.step(16);
+  s.step(500);
+  still = false;
+  s.step(16);
+  expect(states).toEqual([
+    [0, 0],
+    [16, 16],
+    [16, 0],
+    [16, 0],
+    [32, 16],
+  ]);
+});

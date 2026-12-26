@@ -99,6 +99,42 @@ describe("SceneShadows", () => {
     expect(shadows.redraws).toBe(6);
   });
 
+  it("follows a drag less often where redrawing is slow, and is right once it stops", () => {
+    const { box, camera, scene } = setup();
+    let now = 0;
+    const shadows = new SceneShadows(scene, {}, () => now);
+    /** Moves the box for `frames` frames of `ms` each; how many of them redrew the shadow map. */
+    const drag = (frames: number, ms: number) => {
+      let redrawn = 0;
+      for (let i = 0; i < frames; i++) {
+        now += ms;
+        box.position.x += 0.01;
+        if (shadows.update(camera)) redrawn++;
+      }
+      return redrawn;
+    };
+    shadows.update(camera);
+    let stop = shadows.ease();
+    // Quick enough: every frame.
+    expect(drag(20, 16)).toBe(20);
+    stop();
+    stop();
+    stop = shadows.ease();
+    // Slow: about every 100 ms.
+    const redrawn = drag(20, 40);
+    expect(redrawn).toBeGreaterThanOrEqual(6);
+    expect(redrawn).toBeLessThanOrEqual(9);
+    // The last frame before it stops is skipped or not: once it has stopped the shadow is where the box is.
+    while (drag(1, 40) > 0);
+    stop();
+    now += 40;
+    expect(shadows.update(camera)).toBe(true);
+    now += 40;
+    expect(shadows.update(camera)).toBe(false);
+    // Nothing is held back without a drag.
+    expect(drag(5, 40)).toBe(5);
+  });
+
   it("fits the shadow to what casts, or to `radius` around what the camera looks at", () => {
     const fitted = setup();
     fitted.shadows.update(fitted.camera);

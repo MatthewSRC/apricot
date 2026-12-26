@@ -176,6 +176,57 @@ describe("ApricotScene", () => {
     if (!hadSelf) delete g.self;
   });
 
+  it("keeps the last picture, and time, while it settles into another one", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { s, renderer, scene, context } = setup();
+    const render = vi.fn();
+    const compiling: (() => void)[] = [];
+    let slow = false;
+    Object.assign(renderer, {
+      render,
+      compileAsync: () => (slow ? new Promise<void>((r) => compiling.push(r)) : Promise.resolve()),
+    });
+    await scene.attach(context as never, size);
+    scene.scene.add(new THREE.Mesh(new THREE.BoxGeometry()));
+    // Before the first frame it changes nothing.
+    scene.settle();
+    expect(scene.settling).toBe(false);
+    await vi.advanceTimersByTimeAsync(60);
+    const deltas: number[] = [];
+    scene.onFrame(({ delta }) => {
+      deltas.push(delta);
+      return true;
+    });
+    s.step();
+    s.step();
+    expect(scene.ready).toBe(true);
+    slow = true;
+    render.mockClear();
+    deltas.length = 0;
+    scene.settle();
+    scene.scene.add(new THREE.PointLight());
+    s.step();
+    await vi.advanceTimersByTimeAsync(60);
+    s.step();
+    // Changed once more while it compiles: that is waited for as well.
+    scene.settle();
+    compiling.shift()?.();
+    await vi.advanceTimersByTimeAsync(0);
+    s.step();
+    await vi.advanceTimersByTimeAsync(60);
+    s.step();
+    expect(render).not.toHaveBeenCalled();
+    expect(deltas).toEqual([0, 0, 0, 0]);
+    compiling.shift()?.();
+    await vi.advanceTimersByTimeAsync(0);
+    s.step();
+    expect(render).toHaveBeenCalled();
+    expect(scene.settling).toBe(false);
+    s.step();
+    expect(deltas.at(-1)).toBeGreaterThan(0);
+    vi.useRealTimers();
+  });
+
   it("takes turns warming up with other scenes, those drawn first", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const compiling: string[] = [];
@@ -468,9 +519,14 @@ describe("ApricotScene.warmUp", () => {
         scene.requestWarmUp(piece, { added: true });
         return piece;
       });
-    // A few: each on its own, with the scene's lights.
+    // A few: each on its own, with the scene's lights, one after another.
     const few = add(3);
     vi.advanceTimersByTime(10);
+    for (let i = 0; i < few.length; i++) {
+      expect(compileAsync).toHaveBeenCalledTimes(i + 1);
+      release();
+      await vi.advanceTimersByTimeAsync(0);
+    }
     expect(compileAsync.mock.calls.map(([root]) => root)).toEqual(few);
     release();
     await vi.runAllTimersAsync();
