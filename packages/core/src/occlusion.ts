@@ -138,7 +138,7 @@ export class SceneOcclusion {
     whiteBalance: number;
     frames: number;
     busy: boolean;
-    /** Frames stopped while a reading was on its way: one more is due (see rest). */
+    /** Frames stopped while a reading was on its way: the last frame is read after it (see rest). */
     due: boolean;
     first: boolean;
     last: number; // time of the last frame (ms)
@@ -505,11 +505,14 @@ export class SceneOcclusion {
         m.busy = false;
         if (!m.due) return;
         m.due = false;
-        this.invalidate();
+        // Read as it is, without a new frame: the frames that linger after one end in the middle of a reading again
+        // where readings take long, and the scene never rested.
+        this.read(m, false);
       });
   }
 
   dispose() {
+    if (this.meter) this.meter.due = false;
     this.meter?.target.dispose();
     (this.meter?.quad.material as THREE.Material | undefined)?.dispose();
     this.pipeline.dispose();

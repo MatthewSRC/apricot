@@ -1,5 +1,14 @@
 # @apricotjs/core
 
+## 0.2.1
+
+### Patch Changes
+
+- With three r187 the shaders of what is in a `<Bundle>` are compiled in the background again. They were left for the first frame, which stopped everything until they were ready.
+- A scene that leaves the screen frees what the shared renderer kept to draw its objects. With models that stay loaded, each scene that showed them left hundreds of GPU buffers behind.
+- A scene with the meter (`occlusion={{ gi: … }}`) rests as soon as its picture stays the same. Where reading the picture back takes long, as on some phones, it kept drawing for seconds without anything moving.
+- Shadows look at what is in a group marked `static` once, instead of before every frame. Take the mark off for a frame after changing something in it.
+
 ## 0.2.0
 
 ### Minor Changes

@@ -158,6 +158,21 @@ describe("skipBundlesFor", () => {
     expect(room.isBundleGroup).toBe(true);
     expect(() => skipBundlesFor({})).not.toThrow();
   });
+
+  it("does so in the renderer of the three that is installed", () => {
+    const renderer = new THREE.WebGPURenderer({ canvas: { style: {} } as HTMLCanvasElement });
+    const { drawingPipeline } = renderer as unknown as {
+      drawingPipeline: { project: (object: THREE.Object3D, camera: THREE.Camera) => void };
+    };
+    const seen: (boolean | undefined)[] = [];
+    drawingPipeline.project = (object) => seen.push((object as THREE.BundleGroup).isBundleGroup);
+    skipBundlesFor(renderer);
+    const sun = new THREE.OrthographicCamera();
+    skipBundles(sun);
+    drawingPipeline.project(new StillGroup(), sun);
+    drawingPipeline.project(new StillGroup(), new THREE.PerspectiveCamera());
+    expect(seen).toEqual([false, true]);
+  });
 });
 
 describe("drawBundlesFirst", () => {

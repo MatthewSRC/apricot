@@ -44,12 +44,21 @@ interface LightArea {
   footprints: WeakMap<THREE.Mesh, Float64Array>;
 }
 
+/** What the walk found: the lights, what casts, and the casters that may have moved. */
+interface Found {
+  directional: THREE.DirectionalLight[];
+  casters: THREE.Mesh[];
+  loose: THREE.Mesh[];
+}
+
 /**
  * Shadows from one directional light in a scene. Picks the light (the
  * brightest, or the ones marked to cast), decides what casts and receives,
  * fits the shadow camera to the area that matters, and redraws the shadow
  * map only when a caster moves or the light or area changes. Turning the
- * camera around a still scene never redraws it.
+ * camera around a still scene never redraws it. What is in a group marked
+ * `static` is looked at once, and again only after the mark was gone for a
+ * frame: with hundreds of objects, looking at each takes a phone milliseconds.
  */
 export class SceneShadows {
   private readonly options: Required<Omit<ShadowOptions, "radius">> & { radius?: number };
@@ -59,7 +68,9 @@ export class SceneShadows {
   // Each object's matrix, visibility and instances at the last check (see changed).
   private seen = new WeakMap<THREE.Object3D, Float64Array>();
   // Reused every frame.
-  private readonly found = { directional: [] as THREE.DirectionalLight[], casters: [] as THREE.Mesh[] };
+  private readonly found: Found = { directional: [], casters: [], loose: [] };
+  // What the static groups hold.
+  private readonly still = new WeakMap<THREE.Object3D, Omit<Found, "loose">>();
   private casters = 0;
   // The sum of the casters' ids at the last frame, so swapping one caster for another is noticed.
   private castersKey = 0;
@@ -147,9 +158,10 @@ export class SceneShadows {
    * cast.
    */
   prepare() {
-    const { directional, casters } = this.found;
+    const { directional, casters, loose } = this.found;
     directional.length = 0;
     casters.length = 0;
+    loose.length = 0;
     this.walk(this.scene, false);
     const chosen = directional.filter((l) => choiceOf(l)?.cast === true);
     const brightest = directional.reduce<THREE.DirectionalLight | null>(
@@ -191,6 +203,29 @@ export class SceneShadows {
   // Visits visible objects, like traverseVisible. Nothing under a paused object casts.
   private walk(o: THREE.Object3D, paused: boolean) {
     if (!o.visible) return;
+    // A pause may be on something inside a static group, so then all of it is visited.
+    if (o.static && o.children.length > 0 && this.paused.size === 0) this.walkStatic(o);
+    else {
+      this.still.delete(o);
+      this.visit(o, paused);
+    }
+  }
+
+  // Visits a static object the first time, and then goes by what it held.
+  private walkStatic(o: THREE.Object3D) {
+    const { directional, casters } = this.found;
+    const known = this.still.get(o);
+    if (known) {
+      for (const light of known.directional) directional.push(light);
+      for (const mesh of known.casters) casters.push(mesh);
+      return;
+    }
+    const [lights, meshes] = [directional.length, casters.length];
+    this.visit(o, false);
+    this.still.set(o, { directional: directional.slice(lights), casters: casters.slice(meshes) });
+  }
+
+  private visit(o: THREE.Object3D, paused: boolean) {
     const off = paused || (this.paused.size > 0 && this.paused.has(o));
     if ((o as THREE.DirectionalLight).isDirectionalLight)
       this.found.directional.push(o as THREE.DirectionalLight);
@@ -199,7 +234,10 @@ export class SceneShadows {
       const { cast, receive } = decide(mesh);
       mesh.castShadow = cast && !off;
       mesh.receiveShadow = receive;
-      if (mesh.castShadow) this.found.casters.push(mesh);
+      if (mesh.castShadow) {
+        this.found.casters.push(mesh);
+        this.found.loose.push(mesh);
+      }
     }
     for (const child of o.children) this.walk(child, off);
   }
@@ -239,7 +277,7 @@ export class SceneShadows {
     }
     const moved = this.moved;
     moved.length = 0;
-    for (const mesh of casters) if (this.changed(mesh)) moved.push(mesh);
+    for (const mesh of this.found.loose) if (this.changed(mesh)) moved.push(mesh);
     // The area follows the casters, or the camera when there is a radius, so it is refitted only when
     // they may have moved.
     const fitted = this.lights.every((light) => this.area(light).bounds.length > 0);

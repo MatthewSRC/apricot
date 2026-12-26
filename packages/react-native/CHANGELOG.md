@@ -1,5 +1,14 @@
 # @apricotjs/react-native
 
+## 0.2.1
+
+### Patch Changes
+
+- Updated dependencies [2a75c8b]
+- Updated dependencies [2a75c8b]
+- Updated dependencies [54e7f99]
+  - @apricotjs/core@0.2.1
+
 ## 0.2.0
 
 ### Minor Changes

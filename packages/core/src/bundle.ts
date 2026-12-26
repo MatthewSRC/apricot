@@ -124,20 +124,19 @@ export const skipBundles = (camera: THREE.Camera, skip = true) => {
 /** Whether `camera` draws what is in bundles one by one (see skipBundles). */
 export const skipsBundles = (camera: THREE.Camera) => camera.userData[SKIP] === true;
 
+type Project = (object: THREE.Object3D, camera: THREE.Camera, ...rest: unknown[]) => void;
+
 type Projecting = {
-  _projectObject: (object: THREE.Object3D, camera: THREE.Camera, ...rest: unknown[]) => void;
+  /** Until three r186. */
+  _projectObject?: Project;
+  /** From three r187. */
+  drawingPipeline?: { project?: Project };
   __skipsBundles?: true;
 };
 
-/**
- * Lets cameras marked by skipBundles draw the contents of bundles as plain
- * groups. Does nothing to a renderer without bundles, such as a test double.
- */
-export const skipBundlesFor = (renderer: unknown) => {
-  const projecting = renderer as Projecting;
-  if (typeof projecting?._projectObject !== "function" || projecting.__skipsBundles) return;
-  const project = projecting._projectObject;
-  projecting._projectObject = function (this: Projecting, object, camera, ...rest) {
+/** `project`, with bundles as plain groups for the cameras that skip them. */
+const withoutBundles = (project: Project): Project =>
+  function (this: unknown, object, camera, ...rest) {
     const bundle = object as { isBundleGroup?: boolean };
     if (!bundle.isBundleGroup || camera.userData[SKIP] !== true)
       return project.call(this, object, camera, ...rest);
@@ -148,6 +147,19 @@ export const skipBundlesFor = (renderer: unknown) => {
       bundle.isBundleGroup = true;
     }
   };
+
+/**
+ * Lets cameras marked by skipBundles draw the contents of bundles as plain
+ * groups. Does nothing to a renderer without bundles, such as a test double.
+ */
+export const skipBundlesFor = (renderer: unknown) => {
+  const projecting = renderer as Projecting;
+  if (projecting?.__skipsBundles) return;
+  const pipeline = projecting?.drawingPipeline;
+  if (typeof pipeline?.project === "function") pipeline.project = withoutBundles(pipeline.project);
+  else if (typeof projecting?._projectObject === "function")
+    projecting._projectObject = withoutBundles(projecting._projectObject);
+  else return;
   projecting.__skipsBundles = true;
 };
 

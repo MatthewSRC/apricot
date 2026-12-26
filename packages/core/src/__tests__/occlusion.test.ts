@@ -337,13 +337,28 @@ describe("SceneOcclusion", () => {
     await answered();
     expect(invalidate).toHaveBeenCalled();
     expect(await settle()).toBeLessThan(3);
-    // Frames stop while a reading is on its way: another is asked for.
+    // Frames stop while a reading is on its way: the last one is read after it, and drawn again only if it differs.
     occlusion.rest();
     occlusion.rest();
     invalidate.mockClear();
     await answered();
+    expect(answer).toHaveLength(1);
+    await answered();
+    expect(answer).toHaveLength(0);
+    expect(invalidate).not.toHaveBeenCalled();
+    occlusion.rest();
+    light = 0.5;
+    occlusion.rest();
+    await answered();
+    expect(invalidate).not.toHaveBeenCalled();
+    await answered();
     expect(invalidate).toHaveBeenCalledTimes(1);
+    // Nothing is read once it is gone.
+    occlusion.rest();
+    occlusion.rest();
     occlusion.dispose();
+    await answered();
+    expect(answer).toHaveLength(0);
     // Without the meter there is nothing to read.
     const plain = new SceneOcclusion(renderer as never, new THREE.Scene(), new THREE.PerspectiveCamera(), {
       gi: { screenSpace: false, autoExposure: false },
