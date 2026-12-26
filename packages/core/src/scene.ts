@@ -18,6 +18,7 @@ import {
   createRenderer,
   disposeRenderer,
   freeCanvasTarget,
+  freeSceneObjects,
   isWebGLContext,
   sharedDevice,
   sharedDeviceProblem,
@@ -393,8 +394,9 @@ export class ApricotScene {
     if (renderer)
       setTimeout(() => {
         occlusion?.dispose();
-        // A shared renderer only frees this scene's canvas buffers and is given back.
+        // A shared renderer only frees what is this scene's and is given back.
         if (target && releaseRenderer) {
+          if (!this.renderer) freeSceneObjects(renderer, this.scene);
           freeCanvasTarget(renderer, target);
           releaseRenderer();
         } else disposeRenderer(renderer);

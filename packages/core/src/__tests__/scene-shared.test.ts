@@ -95,6 +95,19 @@ describe("scenes on one renderer", () => {
       expect(seen).toEqual([`day ${THREE.NoToneMapping} 1.2 1`]);
       expect(aim).toEqual({ target: pass, canvas: elsewhere });
 
+      // What three keeps to draw each scene's objects.
+      const freed: string[] = [];
+      const kept = (name: string, scene: THREE.Scene) => ({ scene, dispose: () => freed.push(name) });
+      const _renderObjects = new Set([kept("day", day.scene), kept("night", night.scene)]);
+      Object.assign(renderer, { _objects: { _renderObjects } });
+
+      day.detach();
+      vi.advanceTimersByTime(1000);
+      expect(freed).toEqual(["day"]);
+      expect(release).toHaveBeenCalledTimes(1);
+      release.mockClear();
+      freeCanvasTarget.mockClear();
+      await day.attach(dayContext as never, size);
       day.detach();
       night.detach();
       expect(release).not.toHaveBeenCalled();

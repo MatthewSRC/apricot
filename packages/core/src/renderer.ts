@@ -196,6 +196,20 @@ export const freeCanvasTarget = (renderer: unknown, target: THREE.CanvasTarget) 
   backend?.delete?.(target);
 };
 
+interface Drawn {
+  scene: unknown;
+  dispose: () => void;
+}
+
+/**
+ * Frees what `renderer` keeps to draw the objects of `scene`. three keeps it for as long as their materials and
+ * geometries live, so where those are used again, such as models that stay loaded, each scene added its own for good.
+ */
+export const freeSceneObjects = (renderer: unknown, scene: THREE.Scene) => {
+  const drawn = (renderer as { _objects?: { _renderObjects?: Set<Drawn> } })._objects?._renderObjects;
+  for (const object of [...(drawn ?? [])]) if (object.scene === scene) object.dispose();
+};
+
 interface Pooled {
   renderer: THREE.WebGPURenderer;
   device: GPUDevice | undefined;
