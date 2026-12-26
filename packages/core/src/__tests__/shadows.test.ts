@@ -330,4 +330,40 @@ describe("SceneShadows", () => {
     shadows.update(camera);
     expect(fit).toHaveBeenCalledTimes(1);
   });
+
+  it("looks at what is in a static group once, and again when the mark was gone", () => {
+    const { scene, box, camera, shadows } = setup();
+    const home = new THREE.Group();
+    const chair = new THREE.Mesh(new THREE.BoxGeometry(), material());
+    home.add(chair, box);
+    scene.add(home);
+    shadows.update(camera);
+    home.static = true;
+    // Moved in the frame that marks it: still seen.
+    chair.position.x = 2;
+    expect(shadows.update(camera)).toBe(true);
+    chair.position.x = 3;
+    expect(shadows.update(camera)).toBe(false);
+    expect(shadows.describe().casters).toBe(2);
+    // What is outside it is followed as before.
+    const cat = new THREE.Mesh(new THREE.BoxGeometry(), material());
+    scene.add(cat);
+    expect(shadows.update(camera)).toBe(true);
+    // A pause inside it counts, and so does its end.
+    const resume = shadows.pause(chair);
+    expect(shadows.update(camera)).toBe(true);
+    expect(chair.castShadow).toBe(false);
+    resume();
+    expect(shadows.update(camera)).toBe(true);
+    expect(chair.castShadow).toBe(true);
+    chair.position.x = 4;
+    expect(shadows.update(camera)).toBe(false);
+    home.static = false;
+    expect(shadows.update(camera)).toBe(true);
+    home.static = true;
+    shadows.update(camera);
+    home.visible = false;
+    expect(shadows.update(camera)).toBe(true);
+    expect(shadows.describe().casters).toBe(1);
+  });
 });
